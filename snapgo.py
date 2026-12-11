@@ -39,7 +39,7 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QToolButton, QHBoxLayout,
                              QAction, QSlider, QFrame, QButtonGroup, QLabel, QGridLayout)
 
 APP_NAME = "SnapGo"
-__version__ = "1.2.6"
+__version__ = "1.2.7"
 DEFAULT_HOTKEY = "printscreen"
 
 TOOLS = [  # (id, ラベル, ツールチップ, キー)
@@ -1054,9 +1054,27 @@ class SnapGo:
             if auto_update:
                 self.updater.start()
 
+    def _refresh_prtsc_action(self):
+        """割り当て済みならグレーアウト、未割り当てなら押せる状態にする"""
+        if not self.prtsc_action:
+            return
+        state = windows_prtsc_snipping_state()
+        if state == "off":
+            if self._prtsc_changed:
+                text = "PrintScreen は SnapGo に割り当て済み（サインインし直すと反映）"
+            else:
+                text = "PrintScreen は SnapGo に割り当て済み"
+            self.prtsc_action.setText(text)
+            self.prtsc_action.setEnabled(False)
+        else:
+            self.prtsc_action.setText("PrintScreen を SnapGo に割り当てる（Windows 設定を変更）")
+            self.prtsc_action.setEnabled(True)
+
     def _fix_prtsc_setting(self):
         try:
             windows_prtsc_snipping_disable()
+            self._prtsc_changed = True
+            self._refresh_prtsc_action()
             updater.log.info("set PrintScreenKeyForSnippingEnabled=0")
             self._notify(APP_NAME, "Windows の設定を変更しました。サインアウトしてサインインし直すと PrintScreen が SnapGo で使えます。", False)
         except Exception as ex:
@@ -1095,10 +1113,15 @@ class SnapGo:
         self.hotkey_action = QAction("%s: 未登録" % self.hotkey.upper(), menu)
         self.hotkey_action.setEnabled(False)
         menu.addAction(self.hotkey_action)
+        self.prtsc_action = None
+        self._prtsc_changed = False   # このセッション中に設定を変更した（サインインし直し待ち）
         if sys.platform == "win32" and self.hotkey == "printscreen":
-            fx = QAction("PrintScreen を SnapGo に割り当てる（Windows 設定を変更）", menu)
-            fx.triggered.connect(self._fix_prtsc_setting)
-            menu.addAction(fx)
+            self.prtsc_action = QAction(menu)
+            self.prtsc_action.triggered.connect(self._fix_prtsc_setting)
+            menu.addAction(self.prtsc_action)
+            self._refresh_prtsc_action()
+            # Windows の設定画面で切り替えた場合にも追従するよう、開くたびに読み直す
+            menu.aboutToShow.connect(self._refresh_prtsc_action)
         self.state_action = QAction("状態: 待機中", menu)
         self.state_action.setEnabled(False)
         menu.addAction(self.state_action)
