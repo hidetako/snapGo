@@ -34,6 +34,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
 MinVersion=10.0
+; 発行元の署名(CI だけ。build.ps1 が /Sartifactsign=… と /DSignToolName=artifactsign を渡したときに効く)。
+; インストーラーとアンインストーラーの両方に付く。手元のビルドでは付かない
+#ifdef SignToolName
+SignTool={#SignToolName}
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"

@@ -5,15 +5,22 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Pull Request でも組み立てと署名まで確かめる(Release は作らない)
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
+  id-token: write   # 署名用の Azure ログイン(OIDC)
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 25
+    environment: signing
+    env:
+      # 外部(フォーク)からの Pull Request は Azure にログインできないので、署名を省く
+      DO_SIGN: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,6 +34,25 @@ jobs:
           $src = (Select-String -Path snapgo.py -Pattern '^__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           $tag = "${{ github.ref_name }}".TrimStart("v")
           if ($src -ne $tag) { throw "snapgo.py の __version__ ($src) とタグ ($tag) が一致しません" }
+
+      # ---- 発行元の署名(Azure Artifact Signing)----
+      # インストーラーとアプリ本体に、発行元の電子署名を付ける。外部からの Pull Request では省く(署名なしで組み立てる)
+      - uses: actions/setup-dotnet@v4
+        if: env.DO_SIGN == 'true'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Azure にログイン(署名用)
+        if: env.DO_SIGN == 'true'
+        uses: azure/login@v2
+        with:
+          # (どれも登録の番号で、鍵ではない。ログインできるのは、このリポジトリの signing 環境からだけ)
+          client-id: 7d21baee-e240-4f02-9100-036b0955a037
+          tenant-id: 22bc728f-532a-4e97-bd16-5c05de6ebdeb
+          subscription-id: 9c006eb8-16ad-45bd-94d2-290ef794c654
+      - name: 署名の道具をそろえる
+        if: env.DO_SIGN == 'true'
+        shell: pwsh
+        run: ./.github/scripts/signing-setup.ps1
 
       - name: ビルド (PyInstaller + Inno Setup)
         shell: pwsh
