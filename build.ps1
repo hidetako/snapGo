@@ -24,6 +24,10 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir `
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 Write-Host "exe: dist\SnapGo\SnapGo.exe"
 
+# 発行元の署名(CI で署名の道具がそろっているときだけ。手元のビルドでは何もしない)
+& (Join-Path $PSScriptRoot ".github\scripts\sign-files.ps1") "dist\SnapGo\SnapGo.exe"
+if ($LASTEXITCODE -ne 0) { throw "signing SnapGo.exe failed" }
+
 if ($NoInstaller) { exit 0 }
 
 $candidates = @(
@@ -35,11 +39,16 @@ $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue; if ($cmd) { $iscc = $cmd.Source } }
 if (-not $iscc) { throw "Inno Setup 6 が見つかりません。先に  winget install JRSoftware.InnoSetup  を実行してください" }
 
-& $iscc "/DAppVersion=$version" "/Qp" installer\snapgo.iss
+# 署名の道具があれば、インストーラーとアンインストーラーにも署名させる
+$signArgs = @()
+if ($env:ISCC_SIGN) { $signArgs = @($env:ISCC_SIGN, "/DSignToolName=artifactsign") }
+& $iscc @signArgs "/DAppVersion=$version" "/Qp" installer\snapgo.iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
 $setupName = "SnapGo-Setup-$version.exe"
 $setup = Join-Path "dist" $setupName
+& (Join-Path $PSScriptRoot ".github\scripts\sign-files.ps1") -VerifyOnly $setup
+if ($LASTEXITCODE -ne 0) { throw "the installer is not signed correctly" }
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 "$hash  $setupName" | Set-Content -Encoding ascii (Join-Path "dist" "SHA256SUMS.txt")
 Write-Host "installer: $setup"
