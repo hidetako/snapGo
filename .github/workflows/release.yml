@@ -1,10 +1,13 @@
 # タグ vX.Y.Z を push すると Windows でビルドし、GitHub Release に
 # SnapGo-Setup-X.Y.Z.exe と SHA256SUMS.txt を添付する。
 # アプリの自動更新はこの Release を参照する。
+# タグを打てない環境からは、release ブランチへ push すると、snapgo.py の __version__ の版として
+# 同じように公開する(その版の Release がすでにあれば、組み立てるだけで公開はしない)。
 name: release
 on:
   push:
     tags: ["v*"]
+    branches: [release]
   # Pull Request でも組み立てと署名まで確かめる(Release は作らない)
   pull_request:
   workflow_dispatch:
@@ -55,6 +58,25 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/signing-setup.ps1
 
+      - name: 公開先のタグ名を決める
+        id: rel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = ''
+          if ("${{ github.ref }}".StartsWith('refs/tags/v')) { $tag = "${{ github.ref_name }}" }
+          elseif ("${{ github.ref }}" -eq 'refs/heads/release') {
+            $src = (Select-String -Path snapgo.py -Pattern '^__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+            $cand = "v$src"
+            gh release view $cand --repo "${{ github.repository }}" *> $null
+            if ($LASTEXITCODE -ne 0) { $tag = $cand } else { "release $cand already exists; build only" }
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          if ($tag) { "will publish: $tag" }
+          # gh release view の「見つからない」(exit 1) をステップの失敗にしない
+          exit 0
+
       - name: ビルド (PyInstaller + Inno Setup)
         shell: pwsh
         run: .\build.ps1
@@ -84,9 +106,12 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Release 作成
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.rel.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          # タグが無ければ、このコミットに作られる(release ブランチからの公開)
+          tag_name: ${{ steps.rel.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: |
             dist/SnapGo-Setup-*.exe
             dist/SHA256SUMS.txt
