@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 from PyQt5.QtCore import QObject, QThread, QTimer, QSettings, pyqtSignal
@@ -26,7 +27,8 @@ USER_AGENT = "SnapGo-Updater"
 CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000   # 24時間ごと
 FIRST_CHECK_DELAY_MS = 30 * 1000           # 起動30秒後
 RETRY_BUSY_MS = 60 * 1000                  # キャプチャ中なら1分後に再試行
-
+RETRY_INSTALL_SEC = 24 * 60 * 60           # 同じ版の自動インストールは1日1回まで
+MAX_LOG_BYTES = 1024 * 1024
 
 log = logging.getLogger("snapgo")
 
@@ -41,7 +43,13 @@ def log_path():
 def setup_logging():
     """%LOCALAPPDATA%\\SnapGo\\snapgo.log に動作記録を残す（更新トラブルの切り分け用）"""
     try:
-        handler = logging.FileHandler(log_path(), encoding="utf-8")
+        path = log_path()
+        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
+            try:
+                os.replace(path, path + ".old")     # 際限なく増えないように、1 世代だけ残す
+            except OSError:
+                pass                                # ほかの SnapGo が開いている。次の起動で
+        handler = logging.FileHandler(path, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         log.addHandler(handler)
         log.setLevel(logging.INFO)
@@ -203,29 +211,53 @@ def start_menu_shortcut():
     return lnk if os.path.exists(lnk) else None
 
 
+APPLY_SCRIPT = """@echo off
+"%SNAPGO_SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS
+"%SystemRoot%\\System32\\ping.exe" -n 3 127.0.0.1 >nul
+if defined SNAPGO_LNK goto lnk
+start "" "%SNAPGO_EXE%" --tray
+exit /b
+:lnk
+start "" explorer.exe "%SNAPGO_LNK%"
+"""
+
+
 def launch_installer(path):
     """
     Inno Setup をサイレント実行し、終了後に SnapGo を起動し直す。
-    インストーラーの [Run] から起動したプロセスでは PrintScreen が届かない事例があったため、
-    再起動は別の cmd から、スタートメニューと同じ経路（ショートカット経由）で行う。
+    インストーラー側も起動を試みるが、二重起動防止で 1 つだけ残る。
+    場所は環境変数で渡し、スクリプトは ASCII だけにする
+    （ユーザー名に日本語などが入っていても、文字コードの違いで壊れないように）。
     """
-    exe = sys.executable
     lnk = start_menu_shortcut()
+    env = dict(os.environ, SNAPGO_SETUP=path, SNAPGO_EXE=sys.executable,
+               PYINSTALLER_RESET_ENVIRONMENT="1")   # 起動し直す SnapGo を、この実行の子と見なさせない
+    env.pop("SNAPGO_LNK", None)
     if lnk:
-        restart = 'start "" explorer.exe "%s"' % lnk
-    else:
-        restart = 'start "" "%s" --tray' % exe
-    script = os.path.join(download_dir(), "apply_update.cmd")
-    with open(script, "w", encoding="cp932", errors="replace") as f:
-        f.write("@echo off\r\n")
-        f.write('"%s" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS\r\n' % path)
-        f.write("timeout /t 2 /nobreak >nul\r\n")
-        f.write(restart + "\r\n")
+        env["SNAPGO_LNK"] = lnk
+    name = "apply_update.cmd"
+    with open(os.path.join(download_dir(), name), "w", encoding="ascii", newline="\r\n") as f:
+        f.write(APPLY_SCRIPT)
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    log.info("apply script: %s (restart via %s)", script, "shortcut" if lnk else "exe")
-    subprocess.Popen(["cmd", "/c", script], close_fds=True, creationflags=flags)
+    log.info("apply update: %s (restart via %s)", path, "shortcut" if lnk else "exe")
+    return subprocess.Popen(["cmd", "/c", name], cwd=download_dir(), env=env,
+                            close_fds=True, creationflags=flags)
+
+
+def remove_old_installers(keep):
+    """前の版のインストーラー（1 つ 30MB 弱）を残さない"""
+    for name in os.listdir(download_dir()):
+        if name != keep and re.match(r"^SnapGo-Setup-.*\.exe(\.part)?$", name):
+            try:
+                os.remove(os.path.join(download_dir(), name))
+            except OSError:
+                pass
+
+
+class Interrupted(Exception):
+    """アプリの終了でダウンロードを打ち切った"""
 
 
 class UpdateWorker(QThread):
@@ -259,8 +291,11 @@ class UpdateWorker(QThread):
             dest = os.path.join(download_dir(), info.asset_name)
             if not (os.path.exists(dest) and sha256_file(dest) == info.sha256):
                 self.progress.emit("v%s をダウンロードしています…" % info.version)
+                remove_old_installers(info.asset_name)
 
                 def on_progress(done, total):
+                    if self.isInterruptionRequested():
+                        raise Interrupted("終了のため中断")
                     if total:
                         self.progress.emit("v%s をダウンロード中 %.1f / %.1f MB" % (
                             info.version, done / 1048576, total / 1048576))
@@ -286,6 +321,7 @@ class AutoUpdater(QObject):
     - 検証済みインストーラーが用意できたら、キャプチャ中でなければ実行して終了
     """
     status = pyqtSignal(str, str, bool)   # (title, message, is_warning) → トレイ通知
+    offer = pyqtSignal(str, str)          # 手動更新の案内（クリックでダウンロードページを開く通知）
     state = pyqtSignal(str)               # 現在の状態（トレイメニューの「状態」行）
     quit_requested = pyqtSignal()
 
@@ -303,7 +339,10 @@ class AutoUpdater(QObject):
         self.last_found = None
         self.timer = QTimer(self)
         self.timer.setInterval(CHECK_INTERVAL_MS)
-        self.timer.timeout.connect(lambda: self.check(manual=False))
+        self.timer.timeout.connect(self._auto_check)
+        self.retry = QTimer(self)             # キャプチャ中で待たせている更新の再試行
+        self.retry.setSingleShot(True)
+        self.retry.timeout.connect(self.try_install)
 
     # ---- 設定 ----
     @property
@@ -320,8 +359,20 @@ class AutoUpdater(QObject):
 
     def start(self):
         if is_frozen() and self.enabled:
-            QTimer.singleShot(FIRST_CHECK_DELAY_MS, lambda: self.check(manual=False))
+            QTimer.singleShot(FIRST_CHECK_DELAY_MS, self._auto_check)
             self.timer.start()
+
+    def stop(self):
+        """アプリの終了時。確認中のスレッドを残したまま終わると、異常終了になる"""
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.requestInterruption()
+            if not self.worker.wait(3000):
+                self.worker.terminate()
+                self.worker.wait(1000)
+
+    def _auto_check(self):
+        if self.enabled:        # 起動後の 30 秒の間にオフにされていることもある
+            self.check(manual=False)
 
     # ---- 確認 ----
     def check(self, manual=False):
@@ -358,8 +409,8 @@ class AutoUpdater(QObject):
     def _on_found(self, info):
         self.last_found = info
         self._set_state("新バージョン v%s あり（手動更新）" % info.version)
-        how = "ダウンロードページを開くにはクリック" if not is_frozen() else "インストーラーが見つからないため手動更新してください"
-        self.status.emit("SnapGo 新バージョン v%s" % info.version, how, False)
+        how = "ダウンロードページを開くにはクリック" if not is_frozen() else "自動では更新できません。クリックしてダウンロードページから更新してください"
+        self.offer.emit("SnapGo 新バージョン v%s" % info.version, how)
 
     def _on_ready(self, info, path):
         self.pending = (info, path)
@@ -372,24 +423,50 @@ class AutoUpdater(QObject):
         if self.manual:
             self.status.emit("SnapGo 更新確認に失敗", msg, True)
 
+    def _attempted_recently(self, version):
+        return (self.settings.value("install_attempt_version", "") == version and
+                0 <= time.time() - self.settings.value("install_attempt_at", 0.0, type=float) < RETRY_INSTALL_SEC)
+
+    def _wait_for_capture(self):
+        self._set_state("v%s のインストールはキャプチャ終了後に実行" % self.pending[0].version)
+        self.retry.start(RETRY_BUSY_MS)
+
     def try_install(self):
         if not self.pending:
             return
         if self.is_busy():
-            self._set_state("v%s のインストールはキャプチャ終了後に実行" % self.pending[0].version)
-            QTimer.singleShot(RETRY_BUSY_MS, self.try_install)
+            self._wait_for_capture()
+            return
+        version = self.pending[0].version
+        if not self.manual and self._attempted_recently(version):
+            # インストールしたのに版が上がっていない。続けると「再起動 → 失敗」を繰り返すので止める
+            self.pending = None
+            log.warning("install of v%s was attempted but did not take effect; not retrying automatically", version)
+            self._set_state("v%s に更新できませんでした。「今すぐ更新を確認」で再試行" % version)
+            return
+        self._set_state("v%s をインストール中… 数秒後に再起動" % version)
+        self.status.emit("SnapGo 更新", "v%s をインストールします。数秒後に自動で再起動します。" % version, False)
+        QTimer.singleShot(3000, self._install_now)
+
+    def _install_now(self):
+        if not self.pending:
+            return
+        if self.is_busy():      # 予告の 3 秒の間にキャプチャが始まった。書き込みを失わせない
+            self._wait_for_capture()
             return
         info, path = self.pending
         self.pending = None
-        self._set_state("v%s をインストール中… 数秒後に再起動" % info.version)
-        self.status.emit("SnapGo 更新", "v%s をインストールします。数秒後に自動で再起動します。" % info.version, False)
-        QTimer.singleShot(3000, lambda: self._run(path))
+        self.settings.setValue("install_attempt_version", info.version)
+        self.settings.setValue("install_attempt_at", time.time())
+        self.settings.sync()
+        self._run(path)
 
     def _run(self, path):
         try:
-            log.info("launching installer: %s", path)
             launch_installer(path)
         except Exception as ex:
+            log.exception("could not launch the installer")
+            self._set_state("更新に失敗 (%s)" % _now())
             self.status.emit("SnapGo 更新に失敗", str(ex), True)
             return
         self.quit_requested.emit()
