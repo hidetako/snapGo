@@ -66,16 +66,15 @@ function Press([byte[]]$keys) {
   foreach ($k in $keys) { [Smoke.Key]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 }
 Press 0x2C
-$shot = WaitFor { LogHas 'capture: ' } 8
-Write-Host "info: PrintScreen でキャプチャが始まった = $shot"
-# 対照: 取り合いの無いキーなら届くか
+Check 'PrintScreen でキャプチャが始まった' (WaitFor { LogHas 'capture: ' } 10)
+Check 'ここまでにエラーが記録されていない' (-not (LogHas 'unhandled exception') -and -not (LogHas 'capture failed'))
+# 取り合いの無いキー（通常の登録）
 (Running) | Stop-Process -Force; Start-Sleep -Seconds 1
 Remove-Item $log
 Start-Process (Join-Path $app 'SnapGo.exe') -ArgumentList '--tray', '--hotkey', 'ctrl+alt+f9'
 [void](WaitFor { LogHas 'hotkey method' })
 Press 0x11, 0x12, 0x78
-Write-Host "info: Ctrl+Alt+F9 でキャプチャが始まった = $(WaitFor { LogHas 'capture: ' } 8)"
-Write-Host "info: 画面 = $((Get-Process explorer -ErrorAction SilentlyContinue).Count) explorer, session $((Get-Process -Id $PID).SessionId)"
+Check 'Ctrl+Alt+F9 でキャプチャが始まった' (WaitFor { LogHas 'capture: ' } 10)
 Check 'エラーが記録されていない' (-not (LogHas 'unhandled exception') -and -not (LogHas 'capture failed'))
 
 # 3. アンインストール

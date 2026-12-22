@@ -99,8 +99,10 @@ pip install -r requirements.txt
 
 ### PrtSc を他の機能に取られている場合
 
-Windows 11 は既定で PrtSc に Snipping Tool を割り当てていて、そのままでは SnapGo にキーが届きません。
-トレイメニューの「PrintScreen を SnapGo に割り当てる」を押してサインインし直すか、以下を OFF にしてください。
+Windows 11 は既定で PrtSc に Snipping Tool を割り当てています。v1.3.0 以降は、その間は SnapGo が
+キーボードフックで先に受け取るので、設定を変えなくても使えます（「待受中 (フック)」と表示されます）。
+反応しないときは、トレイメニューの「PrintScreen を SnapGo に割り当てる」を押してサインインし直すか、
+以下を OFF にしてください。
 
 * 設定 > アクセシビリティ > キーボード > 「PrintScreen キーを使用して画面キャプチャを開く」 → OFF
 

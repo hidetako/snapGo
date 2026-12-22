@@ -1470,7 +1470,7 @@ class SnapGo:
                     % self.hotkey.upper(), True, 8000)
             if is_printscreen(self.hotkey):
                 updater.log.info("windows PrtSc->SnippingTool setting: %s", state)
-                if state in ("on", "unset"):
+                if state in ("on", "unset") and self.hk.method != "KeyboardHook":
                     self._notify(
                         APP_NAME,
                         "Windows が PrintScreen を Snipping Tool に割り当てています。\n"
