@@ -548,6 +548,7 @@ class Overlay(QWidget):
         self.cur = None
         prefs = prefs or {}       # 前回使った道具・色・太さ
         self.tool = prefs.get("tool") if prefs.get("tool") in DRAW_TOOLS else "pen"
+        self.draw_tool = self.tool        # 「選択」のあとに戻る道具
         self.color = QColor(prefs.get("color") if prefs.get("color") in COLORS else COLORS[0])
         self.width_ = max(1, min(12, int(prefs.get("width", 3))))
         self.counter = 1
@@ -586,7 +587,10 @@ class Overlay(QWidget):
     # ---- 設定 ----
     def set_tool(self, t):
         self.commit_text()
+        self.dismiss_confirm()
         self.tool = t
+        if t != "select":
+            self.draw_tool = t
         self.setCursor(Qt.ArrowCursor if t == "select" else Qt.CrossCursor)
         self.toolbar.sync()
 
@@ -750,7 +754,7 @@ class Overlay(QWidget):
                 self.sel = g.translated(-self.vgeo.topLeft())
             self.phase = "edit"
             if self.tool == "select":
-                self.set_tool("pen")
+                self.set_tool(self.draw_tool)
             self.after_select_click = True
             self.place_toolbar()
             self.toolbar.show()
@@ -1277,7 +1281,7 @@ def install_excepthook(on_error):
     処理の途中で例外が出ても、常駐ごと落ちないようにする。
     （PyQt5 は、受け止められなかった例外があるとプロセスを強制終了する）
     """
-    last = [0.0]
+    last = [float("-inf")]
 
     def hook(etype, ex, tb):
         updater.log.error("unhandled exception", exc_info=(etype, ex, tb))
@@ -1484,8 +1488,7 @@ class SnapGo:
         ov, self.overlay = self.overlay, None
         self.closing.append(ov)
         ov.destroyed.connect(lambda: self.closing.remove(ov))
-        if ov.tool != "select":
-            self.settings.setValue("tool", ov.tool)
+        self.settings.setValue("tool", ov.draw_tool)
         self.settings.setValue("color", ov.color.name())
         self.settings.setValue("width", ov.width_)
         if path:

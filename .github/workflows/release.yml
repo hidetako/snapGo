@@ -108,6 +108,7 @@ jobs:
 
       - name: 動作確認 (インストール → 更新 → アンインストール)
         shell: pwsh
+        timeout-minutes: 6
         run: ./.github/scripts/smoke-test.ps1
 
       - uses: actions/upload-artifact@v4

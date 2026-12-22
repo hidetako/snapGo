@@ -17,6 +17,11 @@ function WaitFor([scriptblock]$cond, [int]$sec = 30) {
   while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 500 }
   return $false
 }
+function Run([string]$exe, [string[]]$options, [int]$sec = 120) {
+  # Start-Process -Wait は使わない（起動された常駐 SnapGo の終了まで待ってしまう）
+  $p = Start-Process $exe -ArgumentList $options -PassThru
+  if (-not $p.WaitForExit($sec * 1000)) { throw "$(Split-Path $exe -Leaf) が $sec 秒で終わりません" }
+}
 function Running { @(Get-Process SnapGo -ErrorAction SilentlyContinue) }
 function LogHas([string]$text) { [bool](Select-String -Path $log -Pattern $text -SimpleMatch -Quiet -ErrorAction SilentlyContinue) }
 
@@ -31,7 +36,7 @@ $old = Join-Path $env:LOCALAPPDATA 'Programs\SnipNote'
 New-Item -ItemType Directory -Force $old, (Join-Path $programs 'SnipNote') | Out-Null
 Set-Content (Join-Path $old 'SnipNote.exe') 'old'
 Set-Content (Join-Path $startup 'SnipNote.lnk') 'old'
-Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait
+Run $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'
 Check 'インストールされた' (Test-Path (Join-Path $app 'SnapGo.exe'))
 Check 'スタートメニューとスタートアップに登録された' ((Test-Path (Join-Path $programs 'SnapGo\SnapGo.lnk')) -and (Test-Path (Join-Path $startup 'SnapGo.lnk')))
 Check '旧 SnipNote の残りが片付いた' (-not ((Test-Path $old) -or (Test-Path (Join-Path $programs 'SnipNote')) -or (Test-Path (Join-Path $startup 'SnipNote.lnk'))))
@@ -60,7 +65,7 @@ Write-Host "info: PrintScreen でキャプチャが始まった = $shot"
 Check 'エラーが記録されていない' (-not (LogHas 'unhandled exception') -and -not (LogHas 'capture failed'))
 
 # 3. アンインストール
-Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+Run (Join-Path $app 'unins000.exe') '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 Check 'アンインストールされた' (WaitFor { -not (Test-Path (Join-Path $app 'SnapGo.exe')) -and -not (Test-Path (Join-Path $app '_internal')) })
 Check '無関係なファイルは残った' (Test-Path (Join-Path $app 'my-notes.txt'))
 Check '常駐が止まった' ((Running).Count -eq 0)

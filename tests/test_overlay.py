@@ -165,6 +165,17 @@ def test_double_click_to_pick_the_screen_leaves_no_dot(make_overlay):
     assert ov.phase == "edit" and ov.shapes == []
 
 
+def test_reselect_keeps_the_tool_and_the_drawing(make_overlay):
+    ov = make_overlay()
+    ov.add_shape(rect_shape())
+    ov.set_tool("arrow")
+    ov.reselect()
+    QTest.mousePress(ov, Qt.LeftButton, pos=QPoint(50, 50))
+    QTest.mouseMove(ov, QPoint(500, 400))
+    QTest.mouseRelease(ov, Qt.LeftButton, pos=QPoint(500, 400))
+    assert ov.phase == "edit" and ov.tool == "arrow" and kinds(ov) == ["rect"]
+
+
 def test_undo_redo_is_reflected_in_the_output(make_overlay):
     ov = make_overlay(sel=QRect(0, 0, 1600, 900))
     ov.add_shape(snapgo.Shape("redact", "#ff0000", 3, [QPoint(10, 10), QPoint(50, 50)]))
