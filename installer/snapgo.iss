@@ -22,6 +22,8 @@ PrivilegesRequired=lowest
 DefaultDirName={userpf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; 旧名 SnipNote から上書きしたとき、スタートメニューのフォルダー名を引き継がない
+UsePreviousGroup=no
 OutputDir=..\dist
 OutputBaseFilename={#AppName}-Setup-{#AppVersion}
 SetupIconFile=..\assets\snapgo.ico
@@ -49,6 +51,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "startup"; Description: "サインイン時に自動起動する（PrintScreen キーでキャプチャ）"; GroupDescription: "起動:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; 前の版の部品。新しい版で無くなったファイルが残らないように
+Type: filesandordirs; Name: "{app}\_internal"
+; 旧名 SnipNote (v1.1.x) の残り。残っていると、サインイン時に両方が起動して PrintScreen を取り合う
+Type: files; Name: "{app}\SnipNote.exe"
+Type: filesandordirs; Name: "{userpf}\SnipNote"; Check: InstalledElsewhere
+Type: filesandordirs; Name: "{userprograms}\SnipNote"
+Type: files; Name: "{userstartup}\SnipNote.lnk"
+Type: files; Name: "{userdesktop}\SnipNote.lnk"
+
 [Files]
 Source: "..\dist\SnapGo\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -70,15 +82,25 @@ Filename: "{app}\{#AppExe}"; Parameters: "--tray"; Flags: nowait; Check: WizardS
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillSnapGo"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+; {app} を丸ごと消さない（既存のフォルダーをインストール先に選んだ場合、無関係なファイルまで消えるため）
+Type: filesandordirs; Name: "{app}\_internal"
+Type: dirifempty; Name: "{app}"
 
 [Code]
+// 旧名のフォルダーに上書きインストールしている場合は、そのフォルダーを消さない
+function InstalledElsewhere: Boolean;
+begin
+  Result := CompareText(ExpandConstant('{userpf}\SnipNote'), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0;
+end;
+
 // 更新・再インストール時に常駐中の SnapGo を終了させる
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM SnipNote.exe', '', SW_HIDE,
        ewWaitUntilTerminated, ResultCode);
   Sleep(800);
   Result := '';

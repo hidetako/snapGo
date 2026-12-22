@@ -31,6 +31,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: 自動テスト
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pytest | Out-Null
+          python -m pytest -q tests
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
       - name: タグとソースのバージョン一致を確認
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -90,13 +97,19 @@ jobs:
           $done = $p.WaitForExit(60000)
           if (-not $done) {
             Stop-Process -Id $p.Id -Force
-            Write-Warning "SnapGo.exe --version が60秒で終了しませんでした（GUIダイアログ待ちの可能性）。ビルドは続行します。"
+            # 起動できない exe を公開すると、自動更新で全 PC に配られてしまう
+            throw "SnapGo.exe --version が60秒で終了しませんでした（起動時エラーのダイアログ待ちの可能性）"
           } elseif ($p.ExitCode -ne 0) {
             throw "SnapGo.exe --version failed ($($p.ExitCode))"
           } else {
             Write-Host "exe ok"
           }
           Get-ChildItem build\SnapGo\warn-SnapGo.txt -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ | Select-Object -First 40 }
+
+      - name: 動作確認 (インストール → 更新 → アンインストール)
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./.github/scripts/smoke-test.ps1
 
       - uses: actions/upload-artifact@v4
         with:
