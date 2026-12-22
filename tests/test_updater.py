@@ -84,7 +84,8 @@ def au(app, tmp_path, monkeypatch):
     monkeypatch.setattr(up, "QSettings", lambda *a: QSettings(str(tmp_path / "u.ini"), QSettings.IniFormat))
     launched = []
     monkeypatch.setattr(up, "launch_installer", launched.append)
-    monkeypatch.setattr(up, "RETRY_BUSY_MS", 200)
+    monkeypatch.setattr(up, "RETRY_BUSY_MS", 100)
+    monkeypatch.setattr(up, "INSTALL_DELAY_MS", 400)
     busy = [False]
     a = up.AutoUpdater("1.0.0", lambda: busy[0])
     a.launched, a.busy = launched, busy
@@ -94,12 +95,12 @@ def au(app, tmp_path, monkeypatch):
 def test_capture_started_during_the_countdown_is_not_lost(au):
     quits = QSignalSpy(au.quit_requested)
     au._on_ready(up.UpdateInfo("9.9.9", "u"), "setup.exe")
-    QTest.qWait(500)
+    QTest.qWait(100)
     au.busy[0] = True           # 「数秒後に再起動します」の間に PrintScreen
-    QTest.qWait(3200)
+    QTest.qWait(700)
     assert au.launched == [] and len(quits) == 0
     au.busy[0] = False
-    QTest.qWait(3600)
+    QTest.qWait(900)
     assert au.launched == ["setup.exe"] and len(quits) == 1
 
 
@@ -110,11 +111,11 @@ def test_failed_install_is_not_repeated_forever(au):
     assert au.launched == ["setup.exe"]
     # 再起動したが、版は 1.0.0 のまま（インストールに失敗していた）
     au._on_ready(info, "setup.exe")
-    QTest.qWait(3300)
+    QTest.qWait(700)
     assert au.launched == ["setup.exe"], "再起動と失敗を繰り返す"
     au.manual = True            # 手動なら、もう一度試せる
     au._on_ready(info, "setup.exe")
-    QTest.qWait(3300)
+    QTest.qWait(700)
     assert len(au.launched) == 2
 
 

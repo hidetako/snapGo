@@ -23,7 +23,7 @@ function Run([string]$exe, [string[]]$options, [int]$sec = 120) {
   if (-not $p.WaitForExit($sec * 1000)) { throw "$(Split-Path $exe -Leaf) が $sec 秒で終わりません" }
 }
 function Running { @(Get-Process SnapGo -ErrorAction SilentlyContinue) }
-function LogHas([string]$text) { [bool](Select-String -Path $log -Pattern $text -SimpleMatch -Quiet -ErrorAction SilentlyContinue) }
+function LogHas([string]$text) { (Test-Path $log) -and [bool](Select-String -Path $log -Pattern $text -SimpleMatch -Quiet -ErrorAction SilentlyContinue) }
 
 $setup = (Get-Item dist\SnapGo-Setup-*.exe).FullName
 $app = Join-Path $env:LOCALAPPDATA 'Programs\SnapGo'

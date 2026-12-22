@@ -27,6 +27,7 @@ USER_AGENT = "SnapGo-Updater"
 CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000   # 24時間ごと
 FIRST_CHECK_DELAY_MS = 30 * 1000           # 起動30秒後
 RETRY_BUSY_MS = 60 * 1000                  # キャプチャ中なら1分後に再試行
+INSTALL_DELAY_MS = 3 * 1000                 # 予告してからインストールを始めるまで
 RETRY_INSTALL_SEC = 24 * 60 * 60           # 同じ版の自動インストールは1日1回まで
 MAX_LOG_BYTES = 1024 * 1024
 
@@ -446,7 +447,7 @@ class AutoUpdater(QObject):
             return
         self._set_state("v%s をインストール中… 数秒後に再起動" % version)
         self.status.emit("SnapGo 更新", "v%s をインストールします。数秒後に自動で再起動します。" % version, False)
-        QTimer.singleShot(3000, self._install_now)
+        QTimer.singleShot(INSTALL_DELAY_MS, self._install_now)
 
     def _install_now(self):
         if not self.pending:
