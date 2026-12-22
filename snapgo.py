@@ -1126,15 +1126,18 @@ class Hotkey:
     2) 失敗（Snipping Tool や旧 SnipNote が PrtSc を先取りしている）なら
        低レベルキーボードフック (WH_KEYBOARD_LL) で同じキーを横取りする
     3) どちらも失敗したら 10 秒ごとに再試行する（旧アプリが終了すれば取れる）
+    prefer_hook: 先にフックを試す。Windows が PrintScreen を Snipping Tool に割り当てている間は、
+    RegisterHotKey は成功するのにキーが届かないため。
     """
     RETRY_MS = 10 * 1000
 
-    def __init__(self, app, hotkey_text, callback, on_change=None):
+    def __init__(self, app, hotkey_text, callback, on_change=None, prefer_hook=False):
         import ctypes
         import ctypes.wintypes as wt
         self.app = app
         self.callback = callback
         self.on_change = on_change
+        self.prefer_hook = prefer_hook
         self.mods, self.vk = parse_hotkey(hotkey_text)
         self.method = None
         self.hook = None
@@ -1149,20 +1152,31 @@ class Hotkey:
         self.acquire()
 
     def acquire(self):
+        ways = [self._try_register, self._try_hook]
+        if self.prefer_hook:
+            ways.reverse()
+        for way in ways:
+            method = way()
+            if method:
+                self._set_method(method)
+                return True
+        self._set_method(None)
+        self.timer.start()
+        return False
+
+    def _try_register(self):
         if self.user32.RegisterHotKey(None, 1, self.mods, self.vk):
-            self._set_method("RegisterHotKey")
-            return True
-        err = self.kernel32.GetLastError()
-        updater.log.info("RegisterHotKey failed (err=%s); trying keyboard hook", err)
+            return "RegisterHotKey"
+        updater.log.info("RegisterHotKey failed (err=%s)", self.kernel32.GetLastError())
+        return None
+
+    def _try_hook(self):
         try:
             self._install_hook()
-            self._set_method("KeyboardHook")
-            return True
+            return "KeyboardHook"
         except Exception as ex:
             updater.log.warning("keyboard hook failed: %s", ex)
-            self._set_method(None)
-            self.timer.start()
-            return False
+            return None
 
     def _retry(self):
         if self.method is None and self.acquire():
@@ -1445,7 +1459,9 @@ class SnapGo:
         self.tray.show()
         if sys.platform == "win32":
             kill_legacy_processes()
-            self.hk = Hotkey(self.app, self.hotkey, self.capture, on_change=self._on_hotkey_method)
+            state = windows_prtsc_snipping_state() if is_printscreen(self.hotkey) else None
+            self.hk = Hotkey(self.app, self.hotkey, self.capture, on_change=self._on_hotkey_method,
+                             prefer_hook=state in ("on", "unset"))
             self.app.aboutToQuit.connect(self.hk.release)
             if self.hk.method is None:
                 self._notify(
@@ -1453,7 +1469,6 @@ class SnapGo:
                     "%s を登録できませんでした。他のアプリが使用中の可能性があります。10 秒ごとに再試行します。"
                     % self.hotkey.upper(), True, 8000)
             if is_printscreen(self.hotkey):
-                state = windows_prtsc_snipping_state()
                 updater.log.info("windows PrtSc->SnippingTool setting: %s", state)
                 if state in ("on", "unset"):
                     self._notify(

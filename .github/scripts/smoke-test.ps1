@@ -57,11 +57,25 @@ Start-Sleep -Seconds 8
 Check '二重に常駐していない' ((Running).Count -eq 1)
 Check '前の版の部品が残っていない' (-not (Test-Path (Join-Path $app '_internal\stale.txt')))
 
-# PrintScreen を送って、キャプチャが始まるかを見る（この環境の設定に左右されるので、結果を記録するだけ）
+# キーを送って、キャプチャが始まるかを見る。この環境は PrintScreen の設定が未設定（= Snipping Tool に割り当て）なので、
+# 「入れた直後の Windows 11」と同じ条件になる
 Add-Type -Namespace Smoke -Name Key -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
-[Smoke.Key]::keybd_event(0x2C, 0, 0, [UIntPtr]::Zero); [Smoke.Key]::keybd_event(0x2C, 0, 2, [UIntPtr]::Zero)
+function Press([byte[]]$keys) {
+  foreach ($k in $keys) { [Smoke.Key]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
+  [array]::Reverse($keys)
+  foreach ($k in $keys) { [Smoke.Key]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+}
+Press 0x2C
 $shot = WaitFor { LogHas 'capture: ' } 8
 Write-Host "info: PrintScreen でキャプチャが始まった = $shot"
+# 対照: 取り合いの無いキーなら届くか
+(Running) | Stop-Process -Force; Start-Sleep -Seconds 1
+Remove-Item $log
+Start-Process (Join-Path $app 'SnapGo.exe') -ArgumentList '--tray', '--hotkey', 'ctrl+alt+f9'
+[void](WaitFor { LogHas 'hotkey method' })
+Press 0x11, 0x12, 0x78
+Write-Host "info: Ctrl+Alt+F9 でキャプチャが始まった = $(WaitFor { LogHas 'capture: ' } 8)"
+Write-Host "info: 画面 = $((Get-Process explorer -ErrorAction SilentlyContinue).Count) explorer, session $((Get-Process -Id $PID).SessionId)"
 Check 'エラーが記録されていない' (-not (LogHas 'unhandled exception') -and -not (LogHas 'capture failed'))
 
 # 3. アンインストール
